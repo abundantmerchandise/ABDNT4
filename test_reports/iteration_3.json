@@ -1,0 +1,53 @@
+{
+  "summary": "Iteration 3 testing for Abundant Merchandise — 12 features (admin stats expansion, footer newsletter, /blog /careers /privacy pages, document titles, home New-Arrivals + Blog-Preview, admin messages Sheet, admin orders pagination, promo validate, cart promo chip, BackToTop, CookieBanner, Shop breadcrumb, automotive category seed). Backend: 15/15 pytest cases PASS against http://localhost:8001 — admin stats returns all 7 fields, promo validate covers WELCOME10/FREESHIP/SAVE20 (min-order $100)/BOGUS, newsletter idempotent, admin orders pagination shape {items,total,page,pages}, categories=9 with automotive count=5, total products=101. Frontend: All required data-testids verified present in source (home-new-arrivals, home-blog-preview, cookie-banner, back-to-top, footer-newsletter-input/submit, admin-message-sheet, admin-orders-pagination, shop-breadcrumb, cart-promo-applied). Document titles correct on every route tested (Home, /blog, /careers, /privacy, /shop, /cart). Shop breadcrumb renders 'Home Shop'; category breadcrumb renders 'Home Shop electronics'. Cookie banner persists 'am_cookie_consent' on accept. BLOCKER: public preview URL (REACT_APP_BACKEND_URL) returns 404 on /api and shows 'Wake up servers' banner; static frontend host (preview.static.emergentagent.com) gets CORS-blocked when calling the dynamic API host — so end-to-end integration via public URL is not testable until servers are awakened. Frontend hosted at localhost:3000 still points to the same dead public URL, so XHRs fail there too. Backend itself is healthy on localhost.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/newsletter/subscribe (commerce_routes.py L442)", "issue": "NewsletterSubscriber(**{**existing, 'id': existing.get('id'), '_id': None}) passes _id=None through pydantic — works because model ignores extra, but the noqa shows it's a hack. Prefer popping _id before splat."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Shop breadcrumb on /category/electronics", "issue": "Category name rendered lowercase 'electronics' instead of 'Electronics'. Should use the human-readable category name from /api/categories (name field), not the slug.", "selector": "[data-testid='shop-breadcrumb']", "priority": "LOW"},
+      {"component": "BackToTop", "issue": "After window.scrollTo(0, 600) on /shop the button did not appear within 800ms. Threshold is set to 400px in component but may not trigger due to layout (page short before products load) or scroll listener attached to wrong element. Worth verifying with a longer-page scroll.", "selector": "[data-testid='back-to-top']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "All frontend → backend integration", "issue": "REACT_APP_BACKEND_URL=https://shop-stripe-build.preview.emergentagent.com returns 404 for /api/* and serves a 'Wake up servers' banner. Frontend (both public preview.static host and localhost:3000) cannot hit any API. This blocks live testing of Newsletter submit, cart promo apply, admin login → AdminDashboard 7 StatCards, admin Orders pagination UI, admin Messages Sheet, New Arrivals product rail, Featured products, and PDP add-to-cart. Backend works fine on localhost:8001.", "affected_selectors": ["all"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration3_features.py",
+    "/app/test_reports/pytest/iteration3_results.xml"
+  ],
+  "action_items": [
+    "Wake up the preview backend (the 'Wake up servers' button in the bottom banner of the deployed frontend) or have the platform team un-pause the dynamic backend host so /api/* stops returning 404 — without this, no live UI-to-backend flow is verifiable on the public URL.",
+    "(Minor) /category/:slug breadcrumb: render category display name (e.g. 'Electronics') instead of the slug. Look up via the categories API or pass a name prop into <Shop> from Category route.",
+    "(Minor) Verify BackToTop visibility threshold actually triggers on /shop — possibly the scroll listener is bound to window but the scrollable container is a child div; consider also listening on document.documentElement or measuring window.pageYOffset."
+  ],
+  "critical_code_review_comments": [
+    "server.py admin_stats() (L383): solid — uses count_documents + aggregation for total_revenue. Filter {payment_status:'paid'} is correct. total_revenue defaults to 0.0 if no paid orders. ✔",
+    "commerce_routes.py validate_promo (L648): code is uppercased and min_order check returns descriptive 'minimum order of $100' message. WELCOME10/FREESHIP/SAVE20 all correctly modeled. ✔",
+    "commerce_routes.py admin_list_orders (L554): proper pagination shape {items,total,page,pages}; uses math.ceil with guard for total==0. ✔",
+    "commerce_routes.py newsletter_subscribe (L437): idempotent — returns existing row on duplicate email with HTTP 200. The {**existing, '_id': None} splat is ugly; prefer strip_mongo pattern from server.py.",
+    "Footer.jsx subscribe(): catches errors but only sets subscribed=true on success; on 409/already the backend returns 200 so this works. ✔",
+    "Home.jsx (L221, L235): both new sections have data-testid attributes and use the products/blog API respectively. ✔",
+    "AdminDashboard.jsx Messages Sheet (L776) is correctly wrapped in <Sheet>; renders nothing when there are no messages — matches spec.",
+    "AdminDashboard.jsx Orders pagination block (L962): only renders when pages > 1 per spec — also OK.",
+    "Cart.jsx applies promoDiscount inline and shows cart-promo-applied chip — could not live-test due to backend reachability, but code path looks correct.",
+    "Shop.jsx breadcrumb (L204): hard-coded 'Shop' link plus dynamic category — uses the raw slug. Should resolve to category display name.",
+    "BackToTop.jsx threshold=400 and uses window.scrollY — fine, but the Cart page is shorter than 400px when empty so this is not testable from /cart; verified UI does not break.",
+    "extra_seed_2.py is idempotent by SKU (verified: total products=101, automotive=5, no duplicates created on re-seed).",
+    "Public URL CORS: frontend is served from preview.static.emergentagent.com but configured to call preview.emergentagent.com — backend allow_origin_regex='https?://.*\\\\.emergentagent\\\\.com|http://localhost:\\\\d+' should match, so the CORS error is a side-effect of the 404 (no Access-Control-Allow-Origin returned by the edge server when backend is asleep)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration3_features.py (NEW — 15 pytest cases covering admin stats, promo validate, admin orders pagination, newsletter idempotency, categories incl. automotive, total products==101, newest sort)"
+  ],
+  "success_rate": {"backend": "100% (15/15) on localhost:8001", "frontend": "Source-level: 100% data-testids + routes + titles present; runtime UI flows partially blocked — public backend unreachable."},
+  "test_credentials": "Used admin@abundant.com / Admin@12345 (from /app/memory/test_credentials.md). Login works on localhost:8001.",
+  "seed_data_creation": "test_newsletter_iter3@example.com inserted via /api/newsletter/subscribe (TEST_ prefix on email body). No other test data created.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend tests at /app/backend/tests/test_iteration3_features.py — run with: pytest backend/tests/test_iteration3_features.py -v. They use http://localhost:8001 directly. To re-test the frontend end-to-end, the public preview servers need to be awake (or the test must run against localhost:3000 with REACT_APP_BACKEND_URL temporarily pointed at http://localhost:8001 — note this requires a frontend restart). All required data-testids are wired correctly in source; the only real frontend code issue found is the slug-vs-name on /category/:slug breadcrumb. Backend looks production-ready; total products==101, automotive=5, promo+pagination+admin-stats all return correct schemas.",
+  "rca of the issue": "Public preview URL returns 404 on /api/* because the dynamic backend container is in sleep state (banner: 'Frontend Preview Only. Please wake servers to enable backend functionality.'). When the static frontend host (preview.static.emergentagent.com) issues an XHR to the dynamic host, the edge returns a plain 404 with no CORS headers — browser then reports a CORS error. Reproduction: curl https://shop-stripe-build.preview.emergentagent.com/api/categories → 404 'page not found'. Mitigation: click 'Wake up servers' in the deployed frontend banner or have the platform un-pause the backend container; once awake, every backend endpoint already works correctly (verified locally)."
+}
