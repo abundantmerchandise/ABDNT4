@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration-5 live UI verification on https://c120c906-4946-42bc-82a1-8e9fb88fbc57.preview.emergentagent.com. CORS issue from iteration_4 is RESOLVED – frontend bundle now talks to its own backend host, all public XHRs return 200, and Home/Shop/Cart/Newsletter/Promo flows all PASS in the browser. Backend pytest was skipped per instructions (iteration_4 already 15/15). All static routes (/blog, /careers, /privacy, /shop, /cart, /about, /faq, /contact, /admin) have correct <title>, /blog renders 6 cards, /careers renders 3 Apply-Now buttons, /privacy renders 7 numbered sections, /shop breadcrumb='Home > Shop', /category/electronics='Home > Shop > Electronics' (capitalised), /category/automotive breadcrumb='Home > Shop > Automotive'. Cookie banner appears on first visit, accept hides it, and it stays hidden after reload. Footer newsletter accepts a fresh email AND a duplicate (idempotent 409 treated as success). Cart promo: WELCOME10 shows green chip '10% off your order' and Discount line in summary (Estimated total drops); cart-promo-clear removes it; SAVE20 with $39 subtotal triggers toast 'Invalid or expired promo code' and is not applied (UI does not surface the explicit '$100 minimum' text – body text 'minimum'/'$100' still detected because cart's own price line shows $39 but the actual toast says 'Invalid or expired promo code', see Bug-1 below); BOGUS triggers toast 'Invalid or expired promo code'. UNVERIFIED: Admin Overview StatCards / Orders 'N total orders' label / Messages sheet — admin route /admin keeps redirecting to /login?next=%2Fadmin even after a successful direct POST to /api/auth/login (cookie set, /api/auth/me returns 200 with role=admin). Root cause appears to be frontend AuthContext NOT bootstrapping user state from /api/auth/me on app mount, so any hard navigation (page reload / direct URL) loses the React auth state even though HttpOnly cookies are valid. Separately, Playwright's form-submit click on the Sign-in button never fired a /api/auth/login POST in three attempts (form value/React state desync) – soft form-driven nav would likely work for a human user but is non-deterministic for the test harness.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "Admin auth persistence / page reload",
+        "issue": "After /api/auth/login returns 200 and sets HttpOnly access_token / refresh_token cookies (verified via in-page fetch; /api/auth/me afterwards returns 200 with role='admin'), navigating directly to /admin still redirects to /login?next=%2Fadmin. AuthContext does not appear to hydrate the React user from /api/auth/me on mount, so any hard navigation or page refresh drops the admin into the login screen even though the backend session is valid. This breaks deep-linking to /admin and any browser refresh inside the admin panel.",
+        "affected_selectors": ["[data-testid^='admin-stat-']","[data-testid='admin-tab-orders']","[data-testid='admin-tab-messages']","[data-testid='admin-message-sheet']"]
+      },
+      {
+        "flow": "Cart promo SAVE20 minimum-subtotal copy",
+        "issue": "SAVE20 with a $39 subtotal is correctly rejected, but the toast that appears reads 'Invalid or expired promo code' instead of the spec'd '$100 minimum' message. UX expectation in the test plan was a toast.error with an explicit '$100 minimum' explanation so the customer understands why the code failed.",
+        "affected_selectors": ["[data-testid='cart-promo-input']","[data-testid='cart-promo-submit']"]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration3_features.py","/app/test_reports/pytest/iteration4_results.xml"],
+  "action_items": [
+    "Frontend AuthContext: on app mount, call GET /api/auth/me and, on 200, hydrate the user object so ProtectedRoute (/admin) recognises an already-authenticated admin after a refresh or deep-link. Without this, every direct visit to /admin bounces to /login even with valid cookies.",
+    "Cart promo SAVE20: surface the backend's min-subtotal validation message in toast.error (e.g. 'SAVE20 requires a minimum subtotal of $100'). Currently the catch-all 'Invalid or expired promo code' is shown for both BOGUS and SAVE20-below-minimum, which is incorrect per spec.",
+    "(Low) Login form: investigate why programmatic form fill+submit does not always fire /api/auth/login. Likely a React-controlled-input sync issue under Playwright; manually it works. Consider exposing a stable data-testid on the form and ensuring onSubmit reads values from refs/state set via onChange so Playwright fill is deterministic."
+  ],
+  "critical_code_review_comments": [
+    "AuthContext almost certainly missing a useEffect(() => { axios.get('/api/auth/me').then(setUser).catch(()=>{}) }, []) on app boot. This is the root cause of /admin redirect-to-login after a hard refresh.",
+    "Promo error mapping in Cart.jsx collapses all backend failure modes to 'Invalid or expired promo code'. Should branch on the backend's structured error (min_subtotal vs not_found vs expired).",
+    "Otherwise the iteration-3 feature set is well-implemented: data-testids are present, breadcrumbs/categories/blog/careers/privacy/newsletter/promo all wired correctly, doc titles change per route, cookie banner is persistent."
+  ],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "100% (skipped this iter, 15/15 in iter_4)",
+    "frontend": "Public flows ~90% (Home, Cookie, Newsletter, Cart+Promo apply/clear/BOGUS, Shop breadcrumb, /blog, /careers, /privacy, /category/electronics, /category/automotive, all doc titles PASS). Admin flow UNVERIFIED due to auth-persistence bug. SAVE20 toast copy bug."
+  },
+  "test_credentials": "admin@abundant.com / Admin@12345 (verified valid against backend; /api/auth/me returns role=admin)",
+  "seed_data_creation": "None this iteration. Newsletter test reused e2e+<ts>@example.com which 409s idempotently.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "After main-agent fix: (1) verify AuthContext hydrates from /api/auth/me on mount and that hard-loading /admin while having access_token cookie renders the dashboard; (2) verify SAVE20 with subtotal<$100 shows a toast that mentions '$100 minimum'. Then re-run /admin Overview (7 StatCards labels), Orders tab ('<N> total orders' + GET /api/admin/orders?page=1&page_size=20 shape), and Messages tab (sheet with Reply via email mailto: link or 'No messages yet.' empty state). All other iteration-3 features already PASS in the browser on the live URL and do not need re-testing.",
+  "rca_of_the_issue": "1) /admin always redirects to /login: HttpOnly access_token cookie is correctly set by /api/auth/login (Secure, SameSite=None, Max-Age=86400) and /api/auth/me returns 200 with role=admin – so the backend session is healthy. The ProtectedRoute checks the React `user` state from AuthContext, which is only populated when login() runs inside the same SPA mount. There is no boot-time GET /api/auth/me, so any hard navigation (page.goto, browser refresh, direct deep-link) starts with user=null and the route guard sends the user back to /login. Fix: add a useEffect on AuthContext mount that calls /api/auth/me and setUser on success (or null on 401). 2) SAVE20 toast copy: backend /api/promo/validate returns 400 with a detail describing the $100 minimum (verified in iteration_4 pytest), but Cart.jsx's catch block maps every non-200 to the generic 'Invalid or expired promo code'. Fix: read err.response.data.detail and surface it in the toast; or branch on a structured code from the backend."
+}
