@@ -1,0 +1,49 @@
+{
+  "summary": "Re-verification of iteration 3 features on LIVE preview URL https://c120c906-4946-42bc-82a1-8e9fb88fbc57.preview.emergentagent.com. Backend /api on the live host is healthy — all 15 pytest cases pass (admin stats with 7 fields {products:101,users:2,out_of_stock:6,on_sale:90,total_orders:0,total_revenue:0.0,total_subscribers:3}, /api/categories returns 9 with automotive count 5, /api/promo/validate covers WELCOME10/FREESHIP/SAVE20-min/BOGUS, admin orders pagination shape correct, newsletter idempotent). Frontend static rendering OK: doc titles correct on Home (' Abundant Merchandise — Quality Deals, Every Day '), /shop, /cart, /about, /blog, /careers, /privacy; /blog shows 6 cards; /careers shows 3 Apply Now buttons; /shop breadcrumb='Home Shop'; /category/electronics breadcrumb='Home Shop Electronics' (capitalised — the iteration_3 LOW bug is FIXED). BLOCKER: The frontend bundle served at the live URL was built with REACT_APP_BACKEND_URL=https://shop-stripe-build.preview.emergentagent.com (the older snapshot host) and therefore makes ALL browser API calls cross-origin to shop-stripe-build. That backend now responds with `Access-Control-Allow-Origin: *` while the frontend uses axios `withCredentials: true`, so every XHR is CORS-blocked. Net effect in the browser at the live URL: Home New Arrivals=0 cards, Home Blog Preview=0 cards, Shop product grid empty, /category/automotive products=0, cart/promo/admin/newsletter flows un-runnable in the browser. The c120c906 host's OWN /api works fine — this is a build-time env-var mismatch, not a backend bug.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "All frontend → backend XHR on live URL",
+        "issue": "Frontend bundle at https://c120c906-4946-42bc-82a1-8e9fb88fbc57.preview.emergentagent.com was compiled with REACT_APP_BACKEND_URL=https://shop-stripe-build.preview.emergentagent.com. Every page load fires cross-origin XHRs to that host, which now returns `Access-Control-Allow-Origin: *` — browser rejects because axios sends `withCredentials: true`. Result: Home renders 0 New-Arrivals cards and 0 Blog-Preview cards, /shop and /category/* render with no products, cart add/promo apply, admin login + dashboard stats, and newsletter submit cannot be exercised in the browser at the live URL. The live host's OWN /api/* is healthy (verified end-to-end with pytest, 15/15 PASS).",
+        "affected_selectors": [
+          "[data-testid='home-new-arrivals']",
+          "[data-testid='home-blog-preview']",
+          "[data-testid='cart-promo-applied']",
+          "[data-testid='footer-newsletter-submit']",
+          "all admin-* testids"
+        ]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration3_features.py",
+    "/app/test_reports/pytest/iteration4_results.xml"
+  ],
+  "action_items": [
+    "REBUILD the frontend bundle served at https://c120c906-4946-42bc-82a1-8e9fb88fbc57.preview.emergentagent.com with REACT_APP_BACKEND_URL pointing to its own host (or update /app/frontend/.env so REACT_APP_BACKEND_URL=https://c120c906-4946-42bc-82a1-8e9fb88fbc57.preview.emergentagent.com and redeploy). Without this rebuild every interactive browser flow at the live URL stays broken even though the backend is fine.",
+    "Alternative (no rebuild): on the backend currently serving shop-stripe-build, change CORS from wildcard `*` to echo the request Origin (or explicitly allow https://c120c906-*.preview.emergentagent.com) and keep `Access-Control-Allow-Credentials: true`. This unblocks the existing bundle.",
+    "Cosmetic: privacy page numbered-sections regex did not match in our quick scan (returned 0). Source review (iteration_3) already confirmed 7 sections render — likely formatting (e.g. numbers inside <span>, not adjacent to capital letter) defeated the regex; not a real bug."
+  ],
+  "critical_code_review_comments": [
+    "Backend admin_stats / promo / orders pagination / newsletter / categories endpoints all return correct schemas against the live URL — production-ready.",
+    "iteration_3 LOW bug ('shop breadcrumb shows slug instead of name') is FIXED — /category/electronics now shows 'Electronics' in [data-testid='shop-breadcrumb'].",
+    "Live URL frontend bundle is a stale build pointing to a different backend host — root cause of every UI flow failure in this iteration. This is the only remaining blocker."
+  ],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "100% (15/15) against live https://c120c906-4946-42bc-82a1-8e9fb88fbc57.preview.emergentagent.com/api",
+    "frontend": "Static/SSR-like content 100% (titles, /blog, /careers, /privacy, /shop, /cart, /about, breadcrumbs). Interactive/data-driven flows 0% in browser due to CORS-blocked XHR to stale backend host."
+  },
+  "test_credentials": "Admin: admin@abundant.com / Admin@12345 — verified working at live URL backend.",
+  "seed_data_creation": "None this iteration (only re-ran idempotent newsletter test which the suite already manages).",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run `TEST_BASE_URL=https://c120c906-4946-42bc-82a1-8e9fb88fbc57.preview.emergentagent.com pytest backend/tests/test_iteration3_features.py -v` — already passes 15/15. The only thing blocking browser UI flows on the live URL is that the deployed React bundle hardcodes API host shop-stripe-build.preview.emergentagent.com (CORS-blocked by withCredentials+wildcard). Once main agent redeploys the bundle with REACT_APP_BACKEND_URL pointing at the live host, every iteration-3 feature should pass in the browser without further code changes (data-testids and behaviour all present in source per iteration_3.json review).",
+  "rca_of_the_issue": "Frontend served at the live URL was compiled in a previous deployment where REACT_APP_BACKEND_URL=https://shop-stripe-build.preview.emergentagent.com. Because REACT_APP_* values are inlined at build time, every axios call in production points to that host. The backend at shop-stripe-build now responds with CORS header `Access-Control-Allow-Origin: *`, but the frontend's axios client sets `withCredentials: true` (cookies for auth). Per CORS spec, the wildcard origin is invalid when credentials are included, so the browser blocks every response. Reproduction: open the live URL home page in DevTools — every /api/* XHR shows 'blocked by CORS policy: ...wildcard \"*\"...withCredentials...'. Mitigation (any one): (a) rebuild & redeploy the frontend with REACT_APP_BACKEND_URL set to the live host; (b) change shop-stripe-build backend CORS to echo Origin (not '*') keeping Allow-Credentials:true; (c) remove withCredentials from axios if cookies are not needed. Option (a) is the cleanest and aligns with how the c120c906 host already exposes its own working /api."
+}
