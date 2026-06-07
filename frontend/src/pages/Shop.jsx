@@ -212,7 +212,14 @@ const Shop = ({ fixedCategory = null, headerTitle = 'All Products', headerSub = 
               <Link to="/shop" className="hover:text-brand transition-colors">Shop</Link>
               <ChevronRight className="w-3.5 h-3.5" strokeWidth={2} />
               <span className="text-ink-900 font-medium">
-                {categories.find((c) => c.slug === fixedCategory)?.name || fixedCategory}
+                {(() => {
+                  const found = categories.find((c) => c.slug === fixedCategory)?.name;
+                  if (found) return found;
+                  return fixedCategory
+                    .split('-')
+                    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+                    .join(' ');
+                })()}
               </span>
             </>
           ) : (
